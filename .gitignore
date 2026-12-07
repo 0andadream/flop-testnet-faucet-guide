@@ -1,0 +1,26 @@
+# Keystores, passwords, and other secrets
+wallet.json
+*.keystore.json
+*.pem
+identity.pem
+.passphrase
+ks.pass
+.env
+.env.*
+!.env.example
+
+# Never commit a recovery phrase or a dump of one
+mnemonic*
+*mnemonic*
+*.key
+*.keyfile
+
+# Local claim/reclaim output
+last-unusual-reply.json
+*.log
+*.jsonl
+
+# Dependencies and OS noise
+node_modules/
+package-lock.json
+.DS_Store
