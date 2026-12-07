@@ -11,6 +11,10 @@ This is what I ran into on testnet, and the path that actually worked. Policy an
 
 Standalone repo (this guide): [0andadream/flop-testnet-faucet-guide](https://github.com/0andadream/flop-testnet-faucet-guide). The same material is also folded into [0andadream/flop-operator-guide](https://github.com/0andadream/flop-operator-guide).
 
+Choose your system: **[Mac and Linux](#mac-and-linux)** · **[Windows](#windows)**
+
+## Mac and Linux
+
 ## What this repo contains
 
 | Script | What it does |
@@ -25,6 +29,12 @@ Standalone repo (this guide): [0andadream/flop-testnet-faucet-guide](https://git
 - `@flop-labs/cli` **0.11.1**
 - `@flop-labs/sdk` **0.16.0**
 - Runtime spec **1014049**. SDK 0.15 throws `RUNTIME_INCOMPATIBLE`.
+
+## Operating systems
+
+- **Mac and Linux:** run the scripts in a normal terminal, as written in this section.
+- **Windows:** see the [Windows](#windows) guide below. It runs inside WSL.
+- `caffeinate -i` is Mac-only. It keeps a Mac awake while a long command runs. On Linux, run the command without it.
 
 ## Security
 
@@ -182,25 +192,34 @@ A channel that is still **Open** past `sla.maxDuration` (1200 blocks, about 20 m
 
 The timeout fee is taken from your **free** balance first, before escrow is returned. If the quote is higher than your free FLOP, do not submit. Re-run `--dry-run` later, after the multiplier drops.
 
-Run the reclaim script by itself after a failed or force-quit session (for example to inspect status, or to refund a stuck channel).
-
-### Inspect first (no password needed)
-
-Pass explicit channel ids from `flop channel list` or the [testnet explorer](https://testnet.flopscan.io/). In docs and chat, refer to them as `<CHANNEL_ID>`:
+Run the reclaim script by itself after a failed or force-quit session (for example to inspect status, or to refund a stuck channel). The easy version — it finds this wallet's expired Open channels itself, no ids to look up:
 
 ```bash
-bash reclaim-channels.sh --dry-run <CHANNEL_ID> <CHANNEL_ID>
+# Mac (caffeinate keeps the Mac awake while it waits for expiry)
+caffeinate -i bash reclaim-channels.sh
+
+# Linux (no caffeinate)
+bash reclaim-channels.sh
+```
+
+To inspect first, without submitting anything and without a password:
+
+```bash
+bash reclaim-channels.sh --dry-run
+```
+
+If your copy of the script asks for channel ids, pass explicit ids from `flop channel list` or the [testnet explorer](https://testnet.flopscan.io/) instead. In docs and chat, refer to them as `<CHANNEL_ID>`:
+
+```bash
+bash reclaim-channels.sh --dry-run <CHANNEL_ID>
+bash reclaim-channels.sh <CHANNEL_ID>
 ```
 
 ### Submit only if the fee fits
 
-```bash
-bash reclaim-channels.sh <CHANNEL_ID>
-```
-
 For each channel, the script:
 
-1. Reads on-chain state for the ids you passed
+1. Reads on-chain state for the channels it finds (or the ids you passed)
 2. Picks `timeout` (Open past maxDuration), `expireForceOpen` (PendingAck past the ack window), or `finalize` (force-settled, challenge window over)
 3. Quotes the fee
 4. Submits only if the channel belongs to this keystore, the call is eligible, and the fee is at or under the free balance
@@ -241,6 +260,54 @@ Useful event names: `balance`, `pick`, `session_ok`, `session_fail`, `waiting_fo
 ## When you are done
 
 Delete `wallet.json` from the machine you used to claim, farm or reclaim. Keep the recovery phrase offline, not in this folder. `spender.log` can also hold short channel prefixes; delete it if you do not want it sitting on disk.
+
+## Windows
+
+The scripts are bash, so they will not run in Command Prompt or PowerShell. On Windows, run everything inside WSL (Windows Subsystem for Linux), as if it were Linux. Once you are inside WSL, the steps are the same as the Mac and Linux guide above — only the setup and the `caffeinate` part are different.
+
+### 1. Install WSL
+
+In PowerShell, as administrator:
+
+```powershell
+wsl --install
+```
+
+Restart your computer when it asks, then open **Ubuntu** from the Start menu and finish setting up a username and password for it.
+
+### 2. Install Node.js 18+ inside WSL
+
+In the Ubuntu terminal:
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+sudo apt install -y nodejs
+node --version
+```
+
+### 3. Follow the Mac and Linux guide from inside WSL
+
+Still in the Ubuntu terminal, run the same steps as above:
+
+```bash
+git clone https://github.com/0andadream/flop-testnet-faucet-guide
+cd flop-testnet-faucet-guide
+```
+
+Copy your `wallet.json` into that folder, then:
+
+```bash
+bash claim-loop.sh
+bash spender.sh --dry-run
+bash spender.sh
+bash reclaim-channels.sh
+```
+
+Notes for Windows:
+
+- Do not use `caffeinate -i` — it is Mac-only. On Windows, just run `bash reclaim-channels.sh` (and the other scripts) on their own. Keep the laptop awake while a long claim or reclaim runs.
+- The faucet locks the IP it sees. Claim, farm, and reclaim from the same WSL machine, so the faucet sees one IP.
+- Keep `wallet.json` inside WSL, not in a Windows folder, and delete it from the machine when you are done. Keep your recovery phrase offline.
 
 ## License
 

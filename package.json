@@ -1,7 +1,7 @@
 {
   "name": "flop-testnet-faucet-reclaim",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "license": "MIT",
   "description": "Claim the Flop Labs testnet faucet with retry_after backoff, farm inference for agent vouchers with a ready-miner pick, and reclaim stuck compute channels via timeout.",
