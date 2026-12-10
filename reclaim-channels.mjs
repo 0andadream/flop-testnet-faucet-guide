@@ -12,9 +12,12 @@
 // matching call from on-chain state, and only refunds back to the same
 // wallet. No transfers to a different address.
 //
+// With no channel ids, this script auto-finds this keystore's own unfinished
+// channels (via the testnet explorer, then confirmed on-chain) and refunds
+// those Open and past sla.maxDuration. Explicit 0x… ids may also be passed.
+//
 // Secrets: password is read from env FLOP_PW only, never printed or passed
-// as argv. Channel ids come from the command line. The keystore address is
-// read from wallet.json and is never hardcoded.
+// as argv. The keystore address is read from wallet.json and is never hardcoded.
 
 import { readFile } from "node:fs/promises";
 import { ApiPromise, HttpProvider, WsProvider } from "@polkadot/api";
@@ -66,11 +69,13 @@ function parseArgs(argv) {
 }
 
 function usage() {
-  return `Usage: bash reclaim-channels.sh [--dry-run|--status] <CHANNEL_ID> [<CHANNEL_ID> ...]
+  return `Usage: bash reclaim-channels.sh [--dry-run|--status] [CHANNEL_ID ...]
 
-Prints on-chain status and expiry for each channel id, then
-(unless --dry-run) submits the matching computeChannel call for
-each one that is eligible, refunding escrow to the same wallet.
+With no channel ids, finds this keystore's own unfinished channels
+(explorer list, confirmed on-chain). Prints on-chain status and expiry
+for each channel, then (unless --dry-run) submits the matching
+computeChannel call for each one that is eligible, refunding escrow to
+the same wallet.
 
 --dry-run / --status   inspect only; no keystore password needed
 live run               requires FLOP_PW and wallet.json in this folder
@@ -80,6 +85,52 @@ Do not use: flop channel finalize  (wrong state for an Open channel, burns the f
 
 function shortId(id) {
   return `${id.slice(0, 6)}…${id.slice(-4)}`;
+}
+
+const EXPLORER = process.env.FLOP_EXPLORER || "https://testnet.flopscan.io";
+const EXPLORER_UA = "flop-testnet-faucet-guide/1.2.1";
+const TERMINAL_STATUSES = ["settled", "closed", "cancelled", "canceled", "expired", "timedout", "timed_out", "refunded"];
+
+// Lists this wallet's channels from the testnet explorer, following pagination.
+async function fetchExplorerChannels(address) {
+  const rows = [];
+  let offset = 0;
+  for (let page = 0; page < 50; page++) {
+    const url = `${EXPLORER}/api/compute-channels?agent=${encodeURIComponent(address)}&limit=100&offset=${offset}`;
+    const res = await fetch(url, {
+      headers: { Accept: "application/json", "User-Agent": EXPLORER_UA },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) throw new Error(`explorer channel list HTTP ${res.status}`);
+    const body = await res.json();
+    if (body && body.error) throw new Error(`explorer channel list: ${String(body.error).slice(0, 120)}`);
+    const data = Array.isArray(body?.data) ? body.data : [];
+    rows.push(...data);
+    const pag = body?.pagination || {};
+    if (!pag.hasMore || data.length === 0) break;
+    offset += data.length;
+  }
+  return rows;
+}
+
+// Returns the channel ids to inspect. Explicit ids win. With none, returns this
+// wallet's own channels that the explorer does not mark terminal; each is then
+// re-read on-chain, and only on-chain state decides eligibility and ownership.
+async function resolveTargets(explicitIds, address) {
+  if (explicitIds.length) return explicitIds;
+  const rows = await fetchExplorerChannels(address);
+  const seen = new Set();
+  const out = [];
+  for (const row of rows) {
+    if (row.agent && row.agent !== address) continue;
+    const id = String(row.channelId || row.id || "").toLowerCase();
+    if (!CHANNEL_ID_RE.test(id) || seen.has(id)) continue;
+    const st = String(row.status || "").toLowerCase();
+    if (TERMINAL_STATUSES.includes(st)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
 }
 
 async function sleep(ms) {
@@ -349,11 +400,6 @@ async function main() {
     console.log(usage());
     return 0;
   }
-  if (!args.ids.length) {
-    console.log(usage());
-    return 1;
-  }
-
   const ids = [];
   for (const raw of args.ids) {
     if (!CHANNEL_ID_RE.test(raw)) {
@@ -389,11 +435,31 @@ async function main() {
     console.log(`finalized block: ${head.block}`);
     console.log(`wallet free: ${planckToFlop(acct.free)} FLOP   reserved: ${planckToFlop(acct.reserved)} FLOP`);
     console.log("(escrow is held by the channel pallet, not in reserved)");
+    console.log(args.ids.length
+      ? `Targets: ${ids.length} explicit channel id(s)`
+      : "Targets: auto-detect this keystore's own unfinished channels (explorer, confirmed on-chain)");
+
+    let targets;
+    try {
+      targets = await withRetry("channel discovery", () => resolveTargets(ids, address));
+    } catch (err) {
+      console.log("");
+      console.log(`Auto-detect failed: ${String(err?.message || err).split("\n")[0]}`);
+      console.log("Pass the channel id(s) explicitly instead: bash reclaim-channels.sh [--dry-run] <CHANNEL_ID>");
+      return 1;
+    }
+    if (!targets.length) {
+      console.log("");
+      console.log(args.ids.length
+        ? "None of the given ids could be used."
+        : "No unfinished channels found for this keystore. If a channel is missing from the explorer, pass its <CHANNEL_ID> explicitly.");
+      return 0;
+    }
 
     const snapshots = [];
-    for (let i = 0; i < ids.length; i++) {
-      const id = ids[i];
-      const ch = await withRetry(`channel ${i + 1}/${ids.length}`, () => readChannel(api, id));
+    for (let i = 0; i < targets.length; i++) {
+      const id = targets[i];
+      const ch = await withRetry(`channel ${i + 1}/${targets.length}`, () => readChannel(api, id));
       const decision = decide(ch, head.block, ackWindow);
       let fee = null;
       if (decision.call && api.tx.computeChannel?.[decision.call]) {
@@ -409,7 +475,7 @@ async function main() {
         decision.eligible = false;
         decision.reason = "refusing: on-chain agent is not this keystore";
       }
-      printChannel(i + 1, ids.length, id, ch, head.block, decision, fee, address);
+      printChannel(i + 1, targets.length, id, ch, head.block, decision, fee, address);
       snapshots.push({ id, ch, decision, fee });
     }
 

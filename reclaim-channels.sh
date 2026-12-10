@@ -10,14 +10,17 @@ cd "$DIR"
 
 usage() {
   cat <<'EOF'
-Usage: bash reclaim-channels.sh [--dry-run|--status] <CHANNEL_ID> [<CHANNEL_ID> ...]
+Usage: bash reclaim-channels.sh [--dry-run|--status] [CHANNEL_ID ...]
 
-Prints on-chain status and expiry for each channel id, then (unless --dry-run)
-submits the matching computeChannel call for each one that is eligible,
-refunding escrow to the same wallet.
+With no channel ids, finds this keystore's own unfinished channels (explorer
+list, confirmed on-chain). Prints on-chain status and expiry for each channel,
+then (unless --dry-run) submits the matching computeChannel call for each one
+that is eligible, refunding escrow to the same wallet. You can also pass one
+or more 0x…64-hex channel ids.
 
   --dry-run / --status   inspect only; no keystore password needed
-  live run               requires FLOP_PW and wallet.json in this folder
+  live run               uses FLOP_PW, or asks for the keystore password hidden
+                         when run in a terminal; needs wallet.json in this folder
 
 Do not use: flop channel finalize  (wrong state for an Open channel, burns the fee).
 
@@ -25,11 +28,6 @@ Channel ids are 0x-prefixed 32-byte ids from `flop channel list` or the explorer
 Use placeholders in docs and chat. Do not paste other people's ids.
 EOF
 }
-
-if [ "$#" -eq 0 ]; then
-  usage
-  exit 1
-fi
 
 DRY=0
 IDS=()
@@ -51,17 +49,22 @@ for arg in "$@"; do
   esac
 done
 
-if [ "${#IDS[@]}" -eq 0 ]; then
-  echo "pass at least one <CHANNEL_ID>"
-  usage
-  exit 1
-fi
-
 if [ "$DRY" -eq 0 ]; then
   if [ -z "${FLOP_PW:-}" ]; then
-    echo "Set the keystore password first (it will not be echoed):"
-    echo "  read -s FLOP_PW && export FLOP_PW"
-    echo "Then run: bash reclaim-channels.sh <CHANNEL_ID> [<CHANNEL_ID> ...]"
+    if [ -t 0 ]; then
+      printf 'keystore password (hidden): ' >&2
+      IFS= read -r -s FLOP_PW
+      echo >&2
+      export FLOP_PW
+    else
+      echo "Set the keystore password first (it will not be echoed):"
+      echo "  read -s FLOP_PW && export FLOP_PW"
+      echo "Then run: bash reclaim-channels.sh [CHANNEL_ID ...]"
+      exit 1
+    fi
+  fi
+  if [ -z "${FLOP_PW:-}" ]; then
+    echo "empty password, stopping"
     exit 1
   fi
   if [ ! -f "${FLOP_KEYSTORE:-wallet.json}" ]; then

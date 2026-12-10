@@ -13,9 +13,20 @@ MAX_ATTEMPTS="${FLOP_CLAIM_MAX_ATTEMPTS:-2000}"
 MIN_BUSY_WAIT="${FLOP_CLAIM_MIN_WAIT:-30}"
 
 if [ -z "${FLOP_PW:-}" ]; then
-  echo "Set the keystore password first (it will not be echoed):"
-  echo "  read -s FLOP_PW && export FLOP_PW"
-  echo "Then run: bash claim-loop.sh"
+  if [ -t 0 ]; then
+    printf 'keystore password (hidden): ' >&2
+    IFS= read -r -s FLOP_PW
+    echo >&2
+    export FLOP_PW
+  else
+    echo "Set the keystore password first (it will not be echoed):"
+    echo "  read -s FLOP_PW && export FLOP_PW"
+    echo "Then run: bash claim-loop.sh"
+    exit 1
+  fi
+fi
+if [ -z "${FLOP_PW:-}" ]; then
+  echo "empty password, stopping"
   exit 1
 fi
 
