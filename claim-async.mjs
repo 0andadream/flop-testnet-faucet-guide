@@ -274,9 +274,12 @@ async function main() {
         result = { outcome: 'unknown', status: 0, reason: '',
           error: String(e?.message || e), retryAfter: null };
       }
-      console.log(
-        `[${stamp()}] submit ${attempt}: HTTP ${result.status} ` +
-        `${result.outcome}${result.reason ? ' ' + result.reason : ''}`);
+      if (result.outcome !== 'busy' &&
+          result.outcome !== 'rate_limited') {
+        console.log(
+          `[${stamp()}] attempt ${attempt} "status": ${result.status} ` +
+          `"reason": "${result.reason || result.outcome}"`);
+      }
 
       if (result.outcome === 'landed') {
         saveState({ address, nonce, status: 'landed',
@@ -297,12 +300,18 @@ async function main() {
         continue;
       }
       if (result.outcome === 'busy' || result.outcome === 'rate_limited') {
-        const base = result.retryAfter ??
-          (result.outcome === 'busy' ? 30 : 60);
+        // Busy: retry sooner than the faucet's 30s+ hint, but stay
+        // above the 10s per-IP cooldown in /limits so we do not trip
+        // a rate limit. Override with FLOP_CLAIM_BUSY_WAIT=<seconds>.
+        // Rate-limited: always honor the faucet's wait, plus 15s.
+        const busyWait = Math.max(11,
+          Number(process.env.FLOP_CLAIM_BUSY_WAIT) || 12);
         const wait = result.outcome === 'rate_limited'
-          ? base + 15 : Math.max(30, base);
-        console.log(`${result.outcome}, waiting ${wait}s, ` +
-          'then resending the same nonce…');
+          ? (result.retryAfter ?? 60) + 15 : busyWait;
+        console.log(
+          `[${stamp()}] attempt ${attempt} "status": ${result.status} ` +
+          `"reason": "${result.reason || result.outcome}" ` +
+          `waiting ${wait}s`);
         await sleep(wait * 1000);
         continue;
       }
